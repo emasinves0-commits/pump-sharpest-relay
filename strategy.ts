@@ -174,7 +174,7 @@ export const DEFAULT_PARAMS: Params = {
   addMinProfit: 1.05,
   stakeBase: 0.4,
   stakePerRq: 0.03,
-  stakeCap: 2.2,
+  stakeCap: 2.6,
   minBuySol: 0.02,
   buySlipBps: 200,
   stopLoss: 0.15,
