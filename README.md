@@ -38,9 +38,13 @@ below hold-cash) is fenced off by earned sizing:
 - **Guardrail probes** — tiny round trips on deep, quiet curves
   keep the coin count ahead of the 20-coin bar.
 
-Parameters are chosen on overlapping 6h windows of the dev tape
-by mean/median/worst net PnL (not by dev score), because the
-final window is unseen.
+Parameters are chosen on seven overlapping 6h windows of the dev
+tape by mean/median/worst net PnL (not by dev score), because the
+final window is unseen: mean +2.07 SOL, median +1.18, worst
+-0.48, 6/7 windows positive, max drawdown 7.1%, at least 29
+coins round-tripped in every window. Official dev grade-local:
++1.14 SOL, 198 fills over 60 coins, max drawdown 5.7%,
+guardrails met, still +0.94 SOL at 2x fees.
 
 Deterministic by construction: no clock, no environment, no
 randomness; identical input produces identical orders byte for
