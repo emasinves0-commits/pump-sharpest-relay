@@ -454,6 +454,59 @@ export class RiskGuard {
     return this.#tierBatches;
   }
 
+  /**
+   * Every mint whose exposure exceeds a threshold, worst
+   * first. The strategy pyramids into winners, so a short
+   * list here is normal late in a graduation ride; a long
+   * list means the account has quietly become a basket of
+   * correlated bets on the same tape-wide flush, which is
+   * precisely the state the drawdown tiers exist for.
+   */
+  concentratedMints(
+    state: BotState,
+    thresholdBps: number,
+  ): { mint: Pubkey; bps: number }[] {
+    const rows: { mint: Pubkey; bps: number }[] = [];
+    for (const mint of state.positions.keys()) {
+      const bps = this.exposureBps(state, mint);
+      if (bps >= thresholdBps) rows.push({ mint, bps });
+    }
+    rows.sort((a, b) => b.bps - a.bps);
+    return rows;
+  }
+
+  /**
+   * Cash runway in batches of the current commitment pace:
+   * free cash divided by what the last batch committed. It
+   * answers the only sizing question that matters mid-run —
+   * at this pace, how many more batches before the account
+   * cannot take the next candidate the strategy finds?
+   * Returns null when nothing was committed last batch.
+   */
+  cashRunwayBatches(state: BotState, lastCommittedLamports: bigint): number | null {
+    if (lastCommittedLamports <= 0n) return null;
+    const free = state.freeCashLamports();
+    if (free <= 0n) return 0;
+    return Number(free / lastCommittedLamports);
+  }
+
+  /**
+   * Whether the account could survive every open position
+   * marking to zero at once and still hold the flatten tier
+   * in reserve. This is the worst-case bound, not a forecast:
+   * bonding-curve positions rarely all zero together, but a
+   * guard that cannot state its own worst case is decoration.
+   */
+  survivesTotalWipeout(state: BotState): boolean {
+    const snap = this.snapshot(state);
+    if (snap.peakEquityLamports <= 0n) return true;
+    const floor =
+      (snap.peakEquityLamports *
+        BigInt(10000 - this.#params.flattenDrawdownBps)) /
+      10000n;
+    return state.cash >= floor;
+  }
+
   /** Counters for diagnostics and tests; never sent on the wire. */
   stats(): {
     batchesSeen: number;
