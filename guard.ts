@@ -168,6 +168,12 @@ export class RiskGuard {
   #buysDropped = 0;
   #buysScaled = 0;
   #sellsPassed = 0;
+  /** Marked equity per batch, oldest first, capped in length. */
+  readonly #equityHistory: bigint[] = [];
+  /** Deepest drawdown marked this run, in basis points. */
+  #maxDrawdownBps = 0;
+  /** Batches spent in each tier, keyed by tier name. */
+  readonly #tierBatches = new Map<string, number>();
 
   constructor(params: GuardParams = DEFAULT_GUARD_PARAMS) {
     this.#params = params;
@@ -219,6 +225,9 @@ export class RiskGuard {
       drawdownBps = clampBps(Number(((peak - equity) * 10000n) / peak));
     }
     const tier = this.#governingTier(drawdownBps);
+    if (drawdownBps > this.#maxDrawdownBps) {
+      this.#maxDrawdownBps = drawdownBps;
+    }
     return {
       equityLamports: equity,
       peakEquityLamports: peak,
@@ -306,6 +315,7 @@ export class RiskGuard {
     this.#batchesSeen += 1;
     void batch;
     const snap = this.snapshot(state);
+    this.#recordBatch(snap);
 
     if (!this.#flattened && snap.drawdownBps >= this.#params.flattenDrawdownBps) {
       this.#flattened = true;
@@ -362,6 +372,86 @@ export class RiskGuard {
       kept.push({ ...order, quote_lamports: size });
     }
     return kept;
+  }
+
+  /**
+   * Remember one batch's marked equity and tier. The history
+   * is capped so a long replay cannot grow it without bound;
+   * the oldest marks fall off, which is fine because the peak
+   * and maximum drawdown are tracked separately and never
+   * depend on the retained window.
+   */
+  #recordBatch(snap: GuardSnapshot): void {
+    this.#equityHistory.push(snap.equityLamports);
+    const cap = 4096;
+    if (this.#equityHistory.length > cap) {
+      this.#equityHistory.splice(0, this.#equityHistory.length - cap);
+    }
+    const seen = this.#tierBatches.get(snap.tierName) ?? 0;
+    this.#tierBatches.set(snap.tierName, seen + 1);
+  }
+
+  /**
+   * Largest single-mint exposure right now, in bps of equity,
+   * with the mint that carries it. A sprint account dies by
+   * concentration more often than by count: twenty small
+   * positions are a portfolio, one position at half the
+   * account is a coin flip, and this is the number that tells
+   * the two apart at a glance.
+   */
+  largestExposure(state: BotState): { mint: Pubkey | null; bps: number } {
+    let worstMint: Pubkey | null = null;
+    let worstBps = 0;
+    for (const mint of state.positions.keys()) {
+      const bps = this.exposureBps(state, mint);
+      if (bps > worstBps) {
+        worstBps = bps;
+        worstMint = mint;
+      }
+    }
+    return { mint: worstMint, bps: worstBps };
+  }
+
+  /**
+   * Share of equity currently in positions rather than cash,
+   * in bps. Near zero the bot is spectating; near 10000 it
+   * has no dry powder left for the next graduation candidate,
+   * which is when the batch budget starts refusing buys.
+   */
+  deployedBps(state: BotState): number {
+    const equity = this.equityLamports(state);
+    if (equity <= 0n) return 0;
+    const deployed = this.positionsValueLamports(state);
+    return clampBps(Number((deployed * 10000n) / equity));
+  }
+
+  /**
+   * Equity change over the retained history window, in bps of
+   * the window's first mark. Negative means the account is
+   * bleeding across the window even if it sits below no tier
+   * threshold yet — the earliest shape a bad final window
+   * takes, and the reason the history is kept at all.
+   */
+  windowReturnBps(): number {
+    const history = this.#equityHistory;
+    if (history.length < 2) return 0;
+    const first = history[0];
+    const last = history[history.length - 1];
+    if (first <= 0n) return 0;
+    const change = ((last - first) * 10000n) / first;
+    if (change > 10000n) return 10000;
+    if (change < -10000n) return -10000;
+    return Number(change);
+  }
+
+  /** Deepest marked drawdown this run, in basis points. */
+  maxDrawdownBps(): number {
+    return this.#maxDrawdownBps;
+  }
+
+  /** Batches spent under each tier name, normal included. */
+  tierBatches(): ReadonlyMap<string, number> {
+    return this.#tierBatches;
   }
 
   /** Counters for diagnostics and tests; never sent on the wire. */
