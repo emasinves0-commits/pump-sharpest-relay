@@ -52,6 +52,11 @@ byte, under Node 22 and Bun alike.
 
 ## Layout
 
-- `main.ts` — entrypoint; wires the strategy to the shim.
+- `main.ts` — entrypoint; wires strategy and guard to the shim.
 - `strategy.ts` — every trading decision and the tuned parameters.
+- `guard.ts` — account-level risk overlay between strategy and
+  wire: marked-equity drawdown tiers shrink or block buys, a
+  per-batch free-cash budget caps commitment, and the deepest
+  tier flattens every position and latches flat. Sells the
+  strategy asks for always pass unchanged.
 - `vendor/makefun-bot.ts` — the kit's wire-protocol shim, as shipped.
